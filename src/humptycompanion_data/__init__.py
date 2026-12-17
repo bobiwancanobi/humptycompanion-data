@@ -5,14 +5,14 @@ import gzip
 import hashlib
 import json
 import shutil
+import sqlite3
 from pathlib import Path
 
 from . import catalog, prices, sources
 
 
-def gzip_file(src: Path) -> Path:
-    """Gzip src next to itself; mtime=0 keeps the output identical for identical input."""
-    dest = src.with_name(src.name + ".gz")
+def gzip_file(src: Path, dest: Path) -> Path:
+    """Gzip src to dest; mtime=0 keeps the output identical for identical input."""
     with (
         src.open("rb") as fin,
         dest.open("wb") as raw,
@@ -22,14 +22,74 @@ def gzip_file(src: Path) -> Path:
     return dest
 
 
-def describe(path: Path, version: str, schema: int) -> dict:
+def content_hash(db_path: Path) -> str:
+    """sha256 of every table's definition and rows, except meta and SQLite's own tables.
+
+    Two builds with the same card data hash the same even though meta (build time,
+    source dates) differs. Rows are ordered by every column, so WITHOUT ROWID tables
+    and insertion order don't matter.
+    """
+    h = hashlib.sha256()
+    db = sqlite3.connect(db_path)
+    try:
+        tables = db.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type = 'table'"
+            " AND name != 'meta' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+        ).fetchall()
+        for name, sql in tables:
+            h.update(sql.encode() + b"\n")
+            ncols = len(db.execute(f'PRAGMA table_info("{name}")').fetchall())
+            order = ", ".join(str(i) for i in range(1, ncols + 1))
+            for row in db.execute(f'SELECT * FROM "{name}" ORDER BY {order}'):
+                h.update(repr(row).encode() + b"\n")
+    finally:
+        db.close()
+    return h.hexdigest()
+
+
+def describe(path: Path, content: str, version: str, schema: int) -> dict:
     return {
         "file": path.name,
+        "content": content,
         "version": version,
         "schema": schema,
         "size": path.stat().st_size,
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
+
+
+def read_manifest(path: Path | None) -> dict | None:
+    """The previous manifest, or None when there is none (first run) or it can't be read."""
+    if path is None:
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return None
+
+
+def write_manifest(
+    out: Path, built: dict[str, tuple[Path, str, int]], previous: dict | None
+) -> dict:
+    """Write out/manifest.json for built (kind -> (raw db, version, schema)).
+
+    A kind whose content and schema equal the previous manifest's keeps the previous
+    entry, and no new file is written for it, so the publisher uploads nothing.
+    """
+    manifest = {}
+    for kind, (db_path, version, schema) in built.items():
+        content = content_hash(db_path)
+        old = (previous or {}).get(kind) or {}
+        if old.get("content") == content and old.get("schema") == schema:
+            manifest[kind] = old
+            print(f"{kind}: unchanged")
+            continue
+        gz = gzip_file(db_path, out / f"{kind}-{content[:12]}.sqlite.gz")
+        manifest[kind] = describe(gz, content, version, schema)
+    (out / "manifest.json").write_text(
+        json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+    )
+    return manifest
 
 
 def main() -> None:
@@ -40,6 +100,11 @@ def main() -> None:
         "--no-foreign",
         action="store_true",
         help="skip the 389 MB all-languages file (no foreign names)",
+    )
+    parser.add_argument(
+        "--previous-manifest",
+        type=Path,
+        help="the published manifest.json: files whose content is unchanged are reused",
     )
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -80,11 +145,12 @@ def main() -> None:
     )
     print("prices:", stats)
 
-    manifest = {
-        "catalog": describe(
-            gzip_file(catalog_db), cards_version, catalog.SCHEMA_VERSION
-        ),
-        "prices": describe(gzip_file(prices_db), date, prices.SCHEMA_VERSION),
-    }
-    (args.out / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    manifest = write_manifest(
+        args.out,
+        {
+            "catalog": (catalog_db, cards_version, catalog.SCHEMA_VERSION),
+            "prices": (prices_db, date, prices.SCHEMA_VERSION),
+        },
+        read_manifest(args.previous_manifest),
+    )
     print(json.dumps(manifest, indent=2))

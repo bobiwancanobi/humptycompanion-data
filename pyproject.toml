@@ -11,6 +11,7 @@ dependencies = []
 
 [project.scripts]
 humptycompanion-data = "humptycompanion_data:main"
+humptycompanion-publish = "humptycompanion_data.publish:main"
 
 [build-system]
 requires = ["uv_build>=0.13.16,<0.14.0"]
