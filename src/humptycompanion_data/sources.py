@@ -15,9 +15,9 @@ MTGJSON_BASE = "https://mtgjson.com/api/v5/"
 ECB_DAILY = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
 
 
-def _request(url: str) -> urllib.request.Request:
+def _request(url: str, headers: dict[str, str] | None = None) -> urllib.request.Request:
     return urllib.request.Request(
-        url, headers={"User-Agent": USER_AGENT, "Accept": "*/*"}
+        url, headers={"User-Agent": USER_AGENT, "Accept": "*/*", **(headers or {})}
     )
 
 
@@ -25,11 +25,11 @@ def _request(url: str) -> urllib.request.Request:
 RETRY_WAITS = (30, 60, 120)
 
 
-def _open(url: str):
+def _open(url: str, headers: dict[str, str] | None = None):
     """urlopen with retries on server errors, rate limits and network errors."""
     for wait in (*RETRY_WAITS, None):
         try:
-            return urllib.request.urlopen(_request(url), timeout=60)
+            return urllib.request.urlopen(_request(url, headers), timeout=60)
         except urllib.error.HTTPError as e:
             if wait is None or (e.code < 500 and e.code != 429):
                 raise
@@ -45,8 +45,8 @@ def _open(url: str):
     raise AssertionError("unreachable")
 
 
-def fetch_json(url: str) -> dict:
-    with _open(url) as resp:
+def fetch_json(url: str, headers: dict[str, str] | None = None) -> dict:
+    with _open(url, headers) as resp:
         return json.load(resp)
 
 

@@ -26,6 +26,9 @@ jobs:
       - name: Fetch the published manifest
         run: gh release download data --pattern manifest.json --dir prev || echo "no release yet"
       - name: Build
+        env:
+          # Optional: without it the build skips CardTrader prices.
+          CARDTRADER_TOKEN: ${{ secrets.CARDTRADER_TOKEN }}
         run: |
           if [ -f prev/manifest.json ]; then
             uv run --frozen humptycompanion-data --previous-manifest prev/manifest.json

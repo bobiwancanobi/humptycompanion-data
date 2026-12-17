@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 PROVIDERS = (
     "tcgplayer",
     "cardmarket",
@@ -19,6 +19,8 @@ PROVIDERS = (
     "manapool",
     "cardsphere",
     "cardhoarder",
+    "cardtrader",
+    "cardtraderzero",
 )
 LISTS = ("retail", "buylist")
 FINISHES = ("normal", "foil", "etched")
@@ -64,8 +66,12 @@ def build_prices(
     ids: dict[str, str],
     ecb_xml: bytes,
     meta: dict[str, str],
+    extra: dict[str, dict[str, float]] | None = None,
 ) -> dict[str, int]:
-    """Write a fresh prices database to out; ids maps MTGJSON uuid -> Scryfall ID."""
+    """Write a fresh prices database to out; ids maps MTGJSON uuid -> Scryfall ID.
+
+    extra adds prices from other sources (CardTrader): Scryfall ID -> {column: EUR price}.
+    """
     with gzip.open(all_prices_today, "rt", encoding="utf-8") as f:
         data = json.load(f)["data"]
 
@@ -90,6 +96,12 @@ def build_prices(
                         i = COLUMN_INDEX.get(f"{provider}_{lst}_{finish}")
                         if i is not None and points and row[i] is None:
                             row[i] = points[max(points)]  # latest date
+
+    for sid, columns in (extra or {}).items():
+        row = rows.setdefault(sid, [None] * len(COLUMNS))
+        for column, value in columns.items():
+            row[COLUMN_INDEX[column]] = value
+            currencies.setdefault(column.split("_", 1)[0], "EUR")
 
     fx_date, rates = parse_ecb(ecb_xml)
     out.unlink(missing_ok=True)

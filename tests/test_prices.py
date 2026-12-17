@@ -78,7 +78,7 @@ IDENTIFIERS = (
 )
 
 
-def build(tmp_path):
+def build(tmp_path, extra=None):
     prices_path = tmp_path / "AllPricesToday.json.gz"
     with gzip.open(prices_path, "wt", encoding="utf-8") as f:
         json.dump(PRICES, f)
@@ -88,7 +88,9 @@ def build(tmp_path):
     out = tmp_path / "prices.sqlite"
     ids = scryfall_ids(ids_path)
     assert "uuid-noscry" not in ids  # rows without a Scryfall ID are dropped
-    stats = build_prices(out, prices_path, ids, ECB, {"mtgjson_date": "2026-12-16"})
+    stats = build_prices(
+        out, prices_path, ids, ECB, {"mtgjson_date": "2026-12-16"}, extra
+    )
     db = sqlite3.connect(out)
     db.row_factory = sqlite3.Row
     return stats, db
@@ -121,3 +123,21 @@ def test_faces_merge_and_currencies(tmp_path):
     assert currencies == {"tcgplayer": "USD", "cardmarket": "EUR", "cardhoarder": "TIX"}
     meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
     assert meta["fx_date"] == "2026-12-16"
+
+
+def test_extra_prices_from_cardtrader(tmp_path):
+    extra = {
+        "b-m10": {"cardtrader_retail_normal": 1.2, "cardtraderzero_retail_normal": 1.5},
+        "only-on-cardtrader": {"cardtrader_retail_foil": 9.0},
+    }
+    stats, db = build(tmp_path, extra)
+    assert stats["price"] == 3
+    bolt = db.execute("SELECT * FROM price WHERE scryfall_id = 'b-m10'").fetchone()
+    assert bolt["tcgplayer_retail_normal"] == 1.75  # MTGJSON prices stay
+    assert bolt["cardtrader_retail_normal"] == 1.2
+    assert bolt["cardtraderzero_retail_normal"] == 1.5
+    currencies = dict(db.execute("SELECT name, currency FROM provider").fetchall())
+    assert currencies["cardtrader"] == "EUR"
+    assert currencies["cardtraderzero"] == "EUR"
+    meta = dict(db.execute("SELECT key, value FROM meta").fetchall())
+    assert meta["schema_version"] == "2"

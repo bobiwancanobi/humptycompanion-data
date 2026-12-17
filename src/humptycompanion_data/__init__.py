@@ -4,11 +4,12 @@ import argparse
 import gzip
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 from pathlib import Path
 
-from . import catalog, prices, sources
+from . import cardtrader, catalog, prices, sources
 
 
 def gzip_file(src: Path, dest: Path) -> Path:
@@ -135,13 +136,24 @@ def main() -> None:
     )
     print("catalog:", stats)
 
+    ecb = sources.fetch_bytes(sources.ECB_DAILY)
+    extra = None
+    token = os.environ.get("CARDTRADER_TOKEN")
+    if token:
+        _, rates = prices.parse_ecb(ecb)
+        extra = cardtrader.fetch_prices(
+            token, lambda v, cur: v / rates[cur] if cur in rates else None
+        )
+    else:
+        print("cardtrader: no CARDTRADER_TOKEN, skipped")
     prices_db = args.out / "prices.sqlite"
     stats = prices.build_prices(
         prices_db,
         files["AllPricesToday.json.gz"],
         ids,
-        sources.fetch_bytes(sources.ECB_DAILY),
+        ecb,
         {"mtgjson_date": date},
+        extra,
     )
     print("prices:", stats)
 
