@@ -1,0 +1,30 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest *)",
+      "Bash(uv run ruff *)",
+      "PowerShell(uv run pytest *)",
+      "PowerShell(uv run ruff *)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "powershell.exe",
+            "args": [
+              "-NoProfile",
+              "-ExecutionPolicy",
+              "Bypass",
+              "-File",
+              "C:/Users/paolo/Desktop/Claude MasterProject/projects/humptycompanion-data/.claude/hooks/format.ps1"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

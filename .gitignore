@@ -1,0 +1,14 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+dist/
+
+# Pipeline downloads and build output
+.cache/
+out/
+
+# Secrets and local settings
+.env
+.env.*
+.claude/settings.local.json
