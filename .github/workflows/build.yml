@@ -1,0 +1,36 @@
+name: build
+
+on:
+  schedule:
+    - cron: "30 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: build
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Lint and test
+        run: |
+          uv run --frozen ruff check .
+          uv run --frozen pytest -q
+      - name: Fetch the published manifest
+        run: gh release download data --pattern manifest.json --dir prev || echo "no release yet"
+      - name: Build
+        run: |
+          if [ -f prev/manifest.json ]; then
+            uv run --frozen humptycompanion-data --previous-manifest prev/manifest.json
+          else
+            uv run --frozen humptycompanion-data
+          fi
+      - name: Publish
+        run: uv run --frozen humptycompanion-publish
