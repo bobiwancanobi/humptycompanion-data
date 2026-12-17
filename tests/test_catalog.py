@@ -211,11 +211,11 @@ def write_csv(path, rows):
     return path
 
 
-def build(tmp_path, with_foreign=True):
+def build(tmp_path, with_foreign=True, default=DEFAULT):
     out = tmp_path / "catalog.sqlite"
     stats = build_catalog(
         out,
-        write_jsonl(tmp_path / "default.jsonl.gz", DEFAULT),
+        write_jsonl(tmp_path / "default.jsonl.gz", default),
         write_jsonl(tmp_path / "all.jsonl.gz", ALL) if with_foreign else None,
         write_jsonl(tmp_path / "rulings.jsonl.gz", RULINGS),
         SETS,
@@ -299,6 +299,42 @@ def test_transform_card_uses_faces(tmp_path):
     assert image == (9, 2)
 
 
+def test_face_rows(tmp_path):
+    _, db = build(tmp_path)
+    rows = db.execute(
+        "SELECT o.oracle_id, f.idx, f.colors, f.power, f.toughness, f.loyalty "
+        "FROM face f JOIN oracle o ON o.id = f.oracle_ref ORDER BY f.idx"
+    ).fetchall()
+    # Single-face cards have no rows.
+    assert rows == [(DELVER, 0, 2, "1", "1", None), (DELVER, 1, 2, "3", "2", None)]
+
+
+def test_regular_printing_describes_a_reversible_card(tmp_path):
+    face = {
+        "oracle_id": BOLT,
+        "name": "Lightning Bolt",
+        "mana_cost": "{R}",
+        "type_line": "Instant",
+        "oracle_text": "Lightning Bolt deals 3 damage to any target.",
+        "colors": ["R"],
+    }
+    reversible = {
+        **bolt("b-sld", "sld", "1"),
+        "name": "Lightning Bolt // Lightning Bolt",
+        "layout": "reversible_card",
+        "card_faces": [face, face],
+    }
+    for key in ("oracle_id", "mana_cost", "type_line", "oracle_text", "colors"):
+        del reversible[key]
+    # The reversible printing comes first, as it can in Scryfall's bulk file.
+    stats, db = build(tmp_path, default=[reversible, bolt("b-m10", "m10", "146")])
+    assert stats["oracle"] == 1
+    assert db.execute(
+        "SELECT name, layout, type_line, faces FROM oracle"
+    ).fetchall() == [("Lightning Bolt", "normal", "Instant", None)]
+    assert db.execute("SELECT count(*) FROM printing").fetchone()[0] == 2
+
+
 def test_images_store_only_the_version(tmp_path):
     stats, db = build(tmp_path)
     images = {
@@ -349,5 +385,5 @@ def test_rulings_sets_meta(tmp_path):
         db.execute("SELECT name FROM card_set").fetchone()[0] == "Limited Edition Alpha"
     )
     meta = dict(db.execute("SELECT key, value FROM meta"))
-    assert meta["schema_version"] == "1"
+    assert meta["schema_version"] == "2"
     assert meta["scryfall_updated_at"] == "2026-12-13"

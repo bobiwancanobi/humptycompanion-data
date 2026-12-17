@@ -14,7 +14,7 @@ from collections.abc import Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 SEARCH_LANGS = frozenset({"it", "es", "fr", "de", "ru", "ja"})
 COLOR_BITS = {"W": 1, "U": 2, "B": 4, "R": 8, "G": 16}
 FINISH_BITS = {"nonfoil": 1, "foil": 2, "etched": 4}
@@ -72,6 +72,15 @@ CREATE TABLE oracle (
   game_changer INTEGER NOT NULL,
   faces TEXT
 );
+-- One row per face of a multi-face card (idx from 0), so a search can match any face.
+-- colors is NULL when Scryfall gives the face none (split, adventure, flip cards).
+CREATE TABLE face (
+  oracle_ref INTEGER NOT NULL REFERENCES oracle(id),
+  idx INTEGER NOT NULL,
+  colors INTEGER,
+  power TEXT, toughness TEXT, loyalty TEXT,
+  PRIMARY KEY (oracle_ref, idx)
+) WITHOUT ROWID;
 CREATE TABLE printing (
   id INTEGER PRIMARY KEY,
   scryfall_id TEXT NOT NULL UNIQUE,
@@ -382,6 +391,10 @@ def build_catalog(
                 legalities = card.get("legalities") or {}
                 oracle_legal.append(legalities)
                 formats.update(dict.fromkeys(legalities))
+            elif oracle_rows[ref - 1][2] == "reversible_card" != card["layout"]:
+                # A reversible printing is two copies of one card ("A // A"):
+                # describe the card with a regular printing when there is one.
+                oracle_rows[ref - 1] = oracle_fields(card)
             pid = len(printing_ref) + 1
             printing_ref[card["id"]] = pid
             printing_oracle[pid] = ref
@@ -414,6 +427,19 @@ def build_catalog(
                 "INSERT INTO oracle VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (ref, oid, *fields[:15], legal, *fields[15:]),
             )
+            for idx, face in enumerate(json.loads(fields[-1] or "[]")):
+                colors = face.get("colors")
+                db.execute(
+                    "INSERT INTO face VALUES (?,?,?,?,?,?)",
+                    (
+                        ref,
+                        idx,
+                        None if colors is None else bit_mask(colors, COLOR_BITS),
+                        face.get("power"),
+                        face.get("toughness"),
+                        face.get("loyalty"),
+                    ),
+                )
         stats["oracle"] = len(oracle_rows)
         stats["printing"] = len(printing_ref)
         stats["image_unmatched"] = image_unmatched
