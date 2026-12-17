@@ -2,6 +2,8 @@
 
 import json
 import shutil
+import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -19,13 +21,37 @@ def _request(url: str) -> urllib.request.Request:
     )
 
 
+# Waits before each retry: a short outage (Scryfall answering 503) doesn't fail the daily run.
+RETRY_WAITS = (30, 60, 120)
+
+
+def _open(url: str):
+    """urlopen with retries on server errors, rate limits and network errors."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            return urllib.request.urlopen(_request(url), timeout=60)
+        except urllib.error.HTTPError as e:
+            if wait is None or (e.code < 500 and e.code != 429):
+                raise
+            retry_after = e.headers.get("Retry-After", "") if e.headers else ""
+            delay = int(retry_after) if retry_after.isdigit() else wait
+            print(f"{url}: HTTP {e.code}, retrying in {delay}s")
+        except urllib.error.URLError as e:
+            if wait is None:
+                raise
+            delay = wait
+            print(f"{url}: {e.reason}, retrying in {delay}s")
+        time.sleep(delay)
+    raise AssertionError("unreachable")
+
+
 def fetch_json(url: str) -> dict:
-    with urllib.request.urlopen(_request(url), timeout=60) as resp:
+    with _open(url) as resp:
         return json.load(resp)
 
 
 def fetch_bytes(url: str) -> bytes:
-    with urllib.request.urlopen(_request(url), timeout=60) as resp:
+    with _open(url) as resp:
         return resp.read()
 
 
@@ -36,7 +62,7 @@ def download(url: str, dest: Path) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
     with (
-        urllib.request.urlopen(_request(url), timeout=60) as resp,
+        _open(url) as resp,
         part.open("wb") as f,
     ):
         shutil.copyfileobj(resp, f, length=1 << 20)
