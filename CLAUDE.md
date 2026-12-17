@@ -13,6 +13,7 @@ Python 3.15 with uv, standard library only at runtime. pytest and ruff are dev d
 - Build everything: `uv run humptycompanion-data` (add `--no-foreign` to skip the 389 MB all-languages file)
 - Publish `out/` to the release (needs `gh`): `uv run humptycompanion-publish`
 - Test: `uv run pytest`
+- If `uv` isn't on the PATH (winget installed it; shells opened before that don't see it): `& "$env:LOCALAPPDATA\Microsoft\WinGet\Packages\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe\uv.exe"`
 - Format and lint: `uv run ruff format .` and `uv run ruff check .`
 
 ## Conventions
