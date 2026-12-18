@@ -32,6 +32,11 @@ FLAG_BITS = {
     "content_warning": 512,
 }
 LEGALITY_CODES = {"legal": "l", "not_legal": "n", "banned": "b", "restricted": "r"}
+# Scryfall files the white-border Italian, French and German cards of 1994 under Revised
+# and leaves them out of its default file. ManaBox has them as a set of their own, FWB
+# (the white-border sibling of FBB, Foreign Black Border); the catalog does the same.
+FWB = "fwb"
+FWB_LANGS = frozenset({"it", "fr", "de"})
 FACE_KEYS = (
     "name",
     "mana_cost",
@@ -283,6 +288,25 @@ def printing_fields(card: dict, image: tuple[int | None, int]) -> tuple:
     )
 
 
+def _insert_fwb(db: sqlite3.Connection, cards: list[tuple[int, dict]]) -> int:
+    """Adds (oracle ref, Scryfall card) pairs as the set FWB, described by Revised's set row."""
+    if not cards:
+        return 0
+    db.execute(
+        "INSERT INTO card_set SELECT ?, 'Foreign White Border', set_type, released_at, ?, "
+        "NULL, 0, icon_svg_uri FROM card_set WHERE code = '3ed'",
+        (FWB, len({card["collector_number"] for _, card in cards})),
+    )
+    first = db.execute("SELECT max(id) + 1 FROM printing").fetchone()[0]
+    for pid, (ref, card) in enumerate(cards, start=first):
+        fields = printing_fields({**card, "set": FWB}, image_version(card) or (None, 0))
+        db.execute(
+            "INSERT INTO printing VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid, card["id"], ref, *fields),
+        )
+    return len(cards)
+
+
 def _insert_precons(
     db: sqlite3.Connection,
     set_decks: Path,
@@ -453,8 +477,10 @@ def build_catalog(
             "INSERT INTO token_link VALUES (?,?)", ((a, b) for a, b in tokens if a != b)
         )
 
-        # Pass 2: printed names in the search languages, from the all-languages file.
+        # Pass 2: printed names in the search languages, and the FWB printings,
+        # from the all-languages file.
         names: set[tuple[int, str, str]] = set()
+        fwb: list[tuple[int, dict]] = []
         if all_cards is not None:
             for card in read_jsonl(all_cards):
                 if card["lang"] not in SEARCH_LANGS:
@@ -463,6 +489,13 @@ def build_catalog(
                 name = printed_name(card)
                 if ref is not None and name:
                     names.add((ref, card["lang"], name))
+                if (
+                    ref is not None
+                    and card["set"] == "3ed"
+                    and card["lang"] in FWB_LANGS
+                ):
+                    fwb.append((ref, card))
+        stats["foreign_white_border"] = _insert_fwb(db, fwb)
         db.executemany(
             "INSERT INTO foreign_name VALUES (?,?,?,?)",
             ((ref, lang, n, norm(n)) for ref, lang, n in names),

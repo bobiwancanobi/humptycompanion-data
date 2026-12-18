@@ -372,6 +372,59 @@ def test_foreign_names(tmp_path):
     assert names == [("Lightning Bolt",)]
 
 
+def test_foreign_white_border_is_its_own_set(tmp_path):
+    revised = {
+        "code": "3ed",
+        "name": "Revised Edition",
+        "set_type": "core",
+        "released_at": "1994-04-11",
+        "icon_svg_uri": "https://x/3ed.svg",
+    }
+    english = bolt("b-3ed", "3ed", "162")
+    foreign = [
+        bolt("b-3ed-it", "3ed", "162", lang="it", printed_name="Fulmine"),
+        bolt("b-3ed-fr", "3ed", "162", lang="fr", printed_name="Foudre"),
+        bolt("b-3ed-de", "3ed", "162", lang="de", printed_name="Blitzschlag"),
+    ]
+    out = tmp_path / "catalog.sqlite"
+    stats = build_catalog(
+        out,
+        write_jsonl(tmp_path / "default.jsonl.gz", [*DEFAULT, english]),
+        write_jsonl(tmp_path / "all.jsonl.gz", [*ALL, english, *foreign]),
+        write_jsonl(tmp_path / "rulings.jsonl.gz", RULINGS),
+        [*SETS, revised],
+        {},
+    )
+    db = sqlite3.connect(out)
+    assert stats["foreign_white_border"] == 3
+    assert db.execute(
+        "SELECT p.scryfall_id, p.lang, p.printed_name, p.collector_number, o.name "
+        "FROM printing p JOIN oracle o ON o.id = p.oracle_ref "
+        "WHERE p.set_code = 'fwb' ORDER BY p.scryfall_id"
+    ).fetchall() == [
+        ("b-3ed-de", "de", "Blitzschlag", "162", "Lightning Bolt"),
+        ("b-3ed-fr", "fr", "Foudre", "162", "Lightning Bolt"),
+        ("b-3ed-it", "it", "Fulmine", "162", "Lightning Bolt"),
+    ]
+    # Revised keeps only its English cards, and other sets get no foreign printings.
+    assert db.execute(
+        "SELECT scryfall_id FROM printing WHERE set_code IN ('3ed', 'm10') ORDER BY 1"
+    ).fetchall() == [("b-3ed",), ("b-m10",)]
+    # One card (number 162) in three languages counts once.
+    assert db.execute("SELECT * FROM card_set WHERE code = 'fwb'").fetchall() == [
+        (
+            "fwb",
+            "Foreign White Border",
+            "core",
+            "1994-04-11",
+            1,
+            None,
+            0,
+            "https://x/3ed.svg",
+        )
+    ]
+
+
 def test_without_foreign_file(tmp_path):
     stats, db = build(tmp_path, with_foreign=False)
     assert stats["foreign_name"] == 0
