@@ -142,7 +142,9 @@ def main() -> None:
     if token:
         _, rates = prices.parse_ecb(ecb)
         extra = cardtrader.fetch_prices(
-            token, lambda v, cur: v / rates[cur] if cur in rates else None
+            token,
+            lambda v, cur: v / rates[cur] if cur in rates else None,
+            catalog.fwb_printings(catalog_db),
         )
     else:
         print("cardtrader: no CARDTRADER_TOKEN, skipped")

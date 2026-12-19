@@ -307,6 +307,22 @@ def _insert_fwb(db: sqlite3.Connection, cards: list[tuple[int, dict]]) -> int:
     return len(cards)
 
 
+def fwb_printings(path: Path) -> dict[tuple[str, str], str]:
+    """(collector number, language) -> Scryfall ID of the catalog's FWB printings."""
+    db = sqlite3.connect(path)
+    try:
+        return {
+            (number, lang): sid
+            for number, lang, sid in db.execute(
+                "SELECT collector_number, lang, scryfall_id FROM printing "
+                "WHERE set_code = ?",
+                (FWB,),
+            )
+        }
+    finally:
+        db.close()
+
+
 def _insert_precons(
     db: sqlite3.Connection,
     set_decks: Path,

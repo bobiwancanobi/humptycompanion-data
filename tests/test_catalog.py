@@ -3,7 +3,12 @@ import gzip
 import json
 import sqlite3
 
-from humptycompanion_data.catalog import build_catalog, image_uri, norm
+from humptycompanion_data.catalog import (
+    build_catalog,
+    fwb_printings,
+    image_uri,
+    norm,
+)
 
 BOLT = "11111111-0000-0000-0000-000000000001"
 DELVER = "22222222-0000-0000-0000-000000000002"
@@ -406,6 +411,11 @@ def test_foreign_white_border_is_its_own_set(tmp_path):
         ("b-3ed-fr", "fr", "Foudre", "162", "Lightning Bolt"),
         ("b-3ed-it", "it", "Fulmine", "162", "Lightning Bolt"),
     ]
+    assert fwb_printings(out) == {
+        ("162", "de"): "b-3ed-de",
+        ("162", "fr"): "b-3ed-fr",
+        ("162", "it"): "b-3ed-it",
+    }
     # Revised keeps only its English cards, and other sets get no foreign printings.
     assert db.execute(
         "SELECT scryfall_id FROM printing WHERE set_code IN ('3ed', 'm10') ORDER BY 1"

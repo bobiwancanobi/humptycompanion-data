@@ -15,6 +15,8 @@ MAGIC_GAME_ID = 1
 # products; one request every 0.25 s stays well under both.
 PAUSE = 0.25
 GOOD_CONDITIONS = frozenset({"Mint", "Near Mint"})
+# "Foreign White Bordered", the catalog's set FWB. Its blueprints have no Scryfall IDs.
+FWB_EXPANSION = "3ed3"
 
 # (amount, currency) -> EUR, or None when the currency has no rate.
 ToEur = Callable[[float, str], float | None]
@@ -61,8 +63,44 @@ def merge(into: dict[str, dict[str, float]], more: dict[str, dict[str, float]]) 
                 row[column] = value
 
 
-def fetch_prices(token: str, to_eur: ToEur) -> dict[str, dict[str, float]]:
-    """Every Magic expansion's blueprints (for Scryfall IDs), then its marketplace offers."""
+def fwb_prices(
+    products: dict[str, list[dict]],
+    blueprints: list[dict],
+    fwb: dict[tuple[str, str], str],
+    to_eur: ToEur,
+) -> dict[str, dict[str, float]]:
+    """cheapest() for FWB, where one blueprint sells the card in every language.
+
+    fwb maps (collector number, language) -> Scryfall ID.
+    """
+    out: dict[str, dict[str, float]] = {}
+    for lang in {lang for _, lang in fwb}:
+        scryfall_of = {}
+        for b in blueprints:
+            # CardTrader pads numbers to three digits ("099"), Scryfall doesn't.
+            padded = (b.get("fixed_properties") or {}).get("collector_number")
+            number = (padded or "").lstrip("0")
+            if (number, lang) in fwb:
+                scryfall_of[b["id"]] = fwb[number, lang]
+        in_lang = {
+            blueprint: [
+                o
+                for o in offers
+                if (o.get("properties_hash") or {}).get("mtg_language") == lang
+            ]
+            for blueprint, offers in products.items()
+        }
+        merge(out, cheapest(in_lang, scryfall_of, to_eur))
+    return out
+
+
+def fetch_prices(
+    token: str, to_eur: ToEur, fwb: dict[tuple[str, str], str]
+) -> dict[str, dict[str, float]]:
+    """Every Magic expansion's blueprints (for Scryfall IDs), then its marketplace offers.
+
+    fwb: see fwb_prices.
+    """
     headers = {"Authorization": f"Bearer {token}"}
 
     def get(path: str):
@@ -73,6 +111,12 @@ def fetch_prices(token: str, to_eur: ToEur) -> dict[str, dict[str, float]]:
     expansions = [e for e in get("/expansions") if e.get("game_id") == MAGIC_GAME_ID]
     for expansion in expansions:
         blueprints = get(f"/blueprints/export?expansion_id={expansion['id']}")
+        if expansion.get("code") == FWB_EXPANSION:
+            products = get(f"/marketplace/products?expansion_id={expansion['id']}")
+            found = fwb_prices(products, blueprints, fwb, to_eur)
+            print(f"cardtrader: prices for {len(found)} of {len(fwb)} FWB printings")
+            merge(prices, found)
+            continue
         scryfall_of = {
             b["id"]: b["scryfall_id"] for b in blueprints if b.get("scryfall_id")
         }
