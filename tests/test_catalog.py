@@ -377,6 +377,30 @@ def test_foreign_names(tmp_path):
     assert names == [("Lightning Bolt",)]
 
 
+def test_other_english_names_are_searchable(tmp_path):
+    cards = [
+        bolt("b-sds", "sds", "1", flavor_name="Wrath of Khan"),
+        bolt("b-om1", "om1", "2", printed_name="Omen Bolt"),
+        bolt("b-lea", "lea", "3", printed_name="Lightning Bolt"),
+    ]
+    out = tmp_path / "catalog.sqlite"
+    build_catalog(
+        out,
+        write_jsonl(tmp_path / "default.jsonl.gz", cards),
+        None,
+        write_jsonl(tmp_path / "rulings.jsonl.gz", []),
+        SETS,
+        {},
+    )
+    assert sqlite3.connect(out).execute(
+        "SELECT o.name, n.lang, n.name_norm FROM foreign_name n "
+        "JOIN oracle o ON o.id = n.oracle_ref ORDER BY n.name"
+    ).fetchall() == [
+        ("Lightning Bolt", "en", "omen bolt"),
+        ("Lightning Bolt", "en", "wrath of khan"),
+    ]
+
+
 def test_foreign_white_border_is_its_own_set(tmp_path):
     revised = {
         "code": "3ed",

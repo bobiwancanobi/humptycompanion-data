@@ -113,7 +113,8 @@ CREATE TABLE printing (
 );
 CREATE INDEX printing_oracle ON printing(oracle_ref);
 CREATE INDEX printing_set_cn ON printing(set_code, collector_number);
--- Printed names in the search languages, for every printing in that language.
+-- Printed names in the search languages, for every printing in that language, and in
+-- English only the names that differ from the card's: other_names().
 CREATE TABLE foreign_name (
   oracle_ref INTEGER NOT NULL REFERENCES oracle(id),
   lang TEXT NOT NULL,
@@ -261,6 +262,12 @@ def image_version(card: dict) -> tuple[int | None, int] | None:
 
 def printed_name(card: dict) -> str | None:
     return card.get("printed_name") or _joined_faces(card, "printed_name", " // ")
+
+
+def other_names(card: dict) -> set[str]:
+    """Names an English printing shows instead of the card's own ("Khan, Engineered Evil")."""
+    flavor = card.get("flavor_name") or _joined_faces(card, "flavor_name", " // ")
+    return {n for n in (flavor, printed_name(card)) if n and n != card["name"]}
 
 
 def printing_fields(card: dict, image: tuple[int | None, int]) -> tuple:
@@ -419,6 +426,7 @@ def build_catalog(
         printing_oracle: dict[int, int] = {}
         token_pairs: set[tuple[int, str]] = set()
         digital: set[int] = set()
+        names: set[tuple[int, str, str]] = set()
         image_unmatched = 0
         for card in read_jsonl(default_cards):
             oid = _first(card, "oracle_id")
@@ -438,6 +446,8 @@ def build_catalog(
             pid = len(printing_ref) + 1
             printing_ref[card["id"]] = pid
             printing_oracle[pid] = ref
+            if card["lang"] == "en":
+                names.update((ref, "en", n) for n in other_names(card))
             if card.get("digital"):
                 digital.add(pid)
             image = image_version(card)
@@ -495,7 +505,6 @@ def build_catalog(
 
         # Pass 2: printed names in the search languages, and the FWB printings,
         # from the all-languages file.
-        names: set[tuple[int, str, str]] = set()
         fwb: list[tuple[int, dict]] = []
         if all_cards is not None:
             for card in read_jsonl(all_cards):
