@@ -9,7 +9,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-from . import cardtrader, catalog, prices, sources
+from . import cardmarket, cardtrader, catalog, prices, sources
 
 
 def gzip_file(src: Path, dest: Path) -> Path:
@@ -137,7 +137,7 @@ def main() -> None:
     print("catalog:", stats)
 
     ecb = sources.fetch_bytes(sources.ECB_DAILY)
-    extra = None
+    extra: dict[str, dict[str, float]] = {}
     token = os.environ.get("CARDTRADER_TOKEN")
     if token:
         _, rates = prices.parse_ecb(ecb)
@@ -148,6 +148,15 @@ def main() -> None:
         )
     else:
         print("cardtrader: no CARDTRADER_TOKEN, skipped")
+    # FWB has no Cardmarket price in MTGJSON: take it from Cardmarket's own price guide.
+    fwb_cm = cardmarket.fetch_fwb_prices(
+        args.cache,
+        files["csv/cardIdentifiers.csv.gz"],
+        catalog.fwb_names(catalog_db),
+        catalog.norm,
+    )
+    for sid, columns in fwb_cm.items():
+        extra.setdefault(sid, {}).update(columns)
     prices_db = args.out / "prices.sqlite"
     stats = prices.build_prices(
         prices_db,

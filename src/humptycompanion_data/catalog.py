@@ -330,6 +330,22 @@ def fwb_printings(path: Path) -> dict[tuple[str, str], str]:
         db.close()
 
 
+def fwb_names(path: Path) -> dict[str, list[str]]:
+    """norm(card name) -> Scryfall IDs of the catalog's FWB printings of it (one per language)."""
+    db = sqlite3.connect(path)
+    try:
+        out: dict[str, list[str]] = {}
+        for name, sid in db.execute(
+            "SELECT o.name, p.scryfall_id FROM printing p JOIN oracle o ON o.id = p.oracle_ref "
+            "WHERE p.set_code = ? ORDER BY p.scryfall_id",
+            (FWB,),
+        ):
+            out.setdefault(norm(name), []).append(sid)
+        return out
+    finally:
+        db.close()
+
+
 def _insert_precons(
     db: sqlite3.Connection,
     set_decks: Path,
