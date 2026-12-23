@@ -88,6 +88,8 @@ def mtgjson(cache: Path, files: list[str]) -> tuple[str, dict[str, Path]]:
     """Download MTGJSON files (paths relative to api/v5/); returns (build date, name -> path)."""
     date = fetch_json(MTGJSON_BASE + "Meta.json")["data"]["date"]
     folder = cache / "mtgjson" / date
-    return date, {
-        f: download(MTGJSON_BASE + f, folder / f.replace("/", "_")) for f in files
-    }
+    out = {}
+    for f in files:
+        time.sleep(1)  # MTGJSON states no rate limit: a second between requests
+        out[f] = download(MTGJSON_BASE + f, folder / f.replace("/", "_"))
+    return date, out

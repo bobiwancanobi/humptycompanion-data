@@ -216,7 +216,9 @@ def write_csv(path, rows):
     return path
 
 
-def build(tmp_path, with_foreign=True, default=DEFAULT):
+def build(
+    tmp_path, with_foreign=True, default=DEFAULT, set_decks=SET_DECKS, secret_lair=()
+):
     out = tmp_path / "catalog.sqlite"
     stats = build_catalog(
         out,
@@ -225,8 +227,9 @@ def build(tmp_path, with_foreign=True, default=DEFAULT):
         write_jsonl(tmp_path / "rulings.jsonl.gz", RULINGS),
         SETS,
         {"scryfall_updated_at": "2026-12-13"},
-        set_decks=write_csv(tmp_path / "setDecks.csv.gz", SET_DECKS),
+        set_decks=write_csv(tmp_path / "setDecks.csv.gz", set_decks),
         uuid_to_scryfall=UUIDS,
+        secret_lair=secret_lair,
     )
     return stats, sqlite3.connect(out)
 
@@ -245,6 +248,81 @@ def test_precons(tmp_path):
         ("b-m10", "main", 2, "foil"),
         ("delver-isd", "main", 1, "nonfoil"),
         ("krenko-m13", "commander", 1, "nonfoil"),
+    ]
+
+
+def test_secret_lair_extras(tmp_path):
+    """The fixed card, the choices and the pool of a drop's product go to its sideboard."""
+
+    def card(uuid, scryfall_id):
+        return {"uuid": uuid, "identifiers": {"scryfallId": scryfall_id}}
+
+    path = tmp_path / "SLD.json.gz"
+    with gzip.open(path, "wt", encoding="utf-8") as f:
+        json.dump(
+            {
+                "data": {
+                    "cards": [
+                        card("u-krenko", "krenko-m13"),
+                        card("u-delver-a", "delver-isd"),  # two faces, one printing
+                        card("u-delver-b", "delver-isd"),
+                        card("u-unknown", "not-in-scryfall-data"),
+                    ],
+                    "tokens": [card("u-lea", "b-lea")],
+                    "booster": {
+                        "bonus-drop": {
+                            "sheets": {
+                                "pool": {
+                                    "foil": True,
+                                    "cards": {
+                                        "u-delver-a": 1,
+                                        "u-delver-b": 1,
+                                        "u-unknown": 1,
+                                    },
+                                }
+                            }
+                        }
+                    },
+                    "sealedProduct": [
+                        {
+                            "contents": {
+                                "deck": [{"set": "sld", "name": "Drop"}],
+                                "card": [{"uuid": "u-krenko", "foil": True}],
+                                "variable": [
+                                    {"configs": [{"card": [{"uuid": "u-lea"}]}]}
+                                ],
+                                "pack": [{"set": "sld", "code": "bonus-drop"}],
+                            }
+                        },
+                        {"contents": {"sealed": [{"name": "Drop"}]}},  # a bundle
+                        {},
+                    ],
+                }
+            },
+            f,
+        )
+    drop = {
+        "setCode": "SLD",
+        "name": "Drop",
+        "type": "Secret Lair Drop",
+        "releaseDate": "2022-01-01",
+        "commander": "[]",
+        "mainBoard": board(("uuid-bolt-m10", 1, {})),
+        "sideBoard": "[]",
+    }
+    other = {**drop, "type": "Commander Deck"}
+    stats, db = build(tmp_path, set_decks=[drop, other], secret_lair=[path])
+    assert stats["secret_lair_extra"] == 3
+    cards = db.execute(
+        "SELECT c.precon_id, p.scryfall_id, c.board, c.count, c.finish FROM precon_card c "
+        "JOIN printing p ON p.id = c.printing_ref ORDER BY 1, 3, 2"
+    ).fetchall()
+    assert cards == [
+        (1, "b-m10", "main", 1, "nonfoil"),
+        (1, "b-lea", "side", 1, "nonfoil"),
+        (1, "delver-isd", "side", 1, "foil"),
+        (1, "krenko-m13", "side", 1, "foil"),
+        (2, "b-m10", "main", 1, "nonfoil"),
     ]
 
 

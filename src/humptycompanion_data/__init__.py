@@ -11,6 +11,9 @@ from pathlib import Path
 
 from . import cardmarket, cardtrader, catalog, prices, sources
 
+# The sets with Secret Lair drops: their files say which extra cards a drop may hold.
+SECRET_LAIR_FILES = ["SLD.json.gz", "SLC.json.gz", "SLU.json.gz"]
+
 
 def gzip_file(src: Path, dest: Path) -> Path:
     """Gzip src to dest; mtime=0 keeps the output identical for identical input."""
@@ -116,6 +119,7 @@ def main() -> None:
             "AllPricesToday.json.gz",
             "csv/cardIdentifiers.csv.gz",
             "csv/setDecks.csv.gz",
+            *SECRET_LAIR_FILES,
         ],
     )
     ids = prices.scryfall_ids(files["csv/cardIdentifiers.csv.gz"])
@@ -133,6 +137,7 @@ def main() -> None:
         {"scryfall_updated_at": cards_version, "mtgjson_date": date},
         set_decks=files["csv/setDecks.csv.gz"],
         uuid_to_scryfall=ids,
+        secret_lair=[files[f] for f in SECRET_LAIR_FILES],
     )
     print("catalog:", stats)
 

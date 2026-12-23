@@ -140,13 +140,14 @@ CREATE TABLE precon (
 CREATE TABLE precon_card (
   precon_id INTEGER NOT NULL REFERENCES precon(id),
   printing_ref INTEGER NOT NULL REFERENCES printing(id),
-  board TEXT NOT NULL,   -- commander | main | side
+  board TEXT NOT NULL,   -- commander | main | side (in a Secret Lair Drop: its possible extra cards)
   count INTEGER NOT NULL,
   finish TEXT NOT NULL   -- nonfoil | foil | etched
 );
 CREATE INDEX precon_card_precon ON precon_card(precon_id);
 """
 PRECON_BOARDS = {"commander": "commander", "mainBoard": "main", "sideBoard": "side"}
+SECRET_LAIR = "Secret Lair Drop"
 
 
 def norm(text: str) -> str:
@@ -346,15 +347,54 @@ def fwb_names(path: Path) -> dict[str, list[str]]:
         db.close()
 
 
+def secret_lair_extras(path: Path) -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """(set code, deck name) -> (Scryfall ID, finish) of every extra card the drop may hold.
+
+    MTGJSON's decks leave the extra card out. The set file's sealed products have it: a fixed
+    card, one of a few (variable) or one from a pool (pack, a booster of the set).
+    """
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        data = json.load(f)["data"]
+    scryfall = {
+        c["uuid"]: c["identifiers"]["scryfallId"]
+        for c in data["cards"] + data["tokens"]
+    }
+    boosters = data.get("booster") or {}
+    out: dict[tuple[str, str], set[tuple[str, str]]] = {}
+    for product in data["sealedProduct"]:
+        contents = product.get("contents") or {}
+        configs = [c for v in contents.get("variable", ()) for c in v["configs"]]
+        found: list[tuple[str, str]] = []
+        for part in (contents, *configs):
+            for c in part.get("card", ()):
+                finish = (
+                    "etched"
+                    if c.get("etched")
+                    else "foil"
+                    if c.get("foil")
+                    else "nonfoil"
+                )
+                found.append((c["uuid"], finish))
+            for pack in part.get("pack", ()):
+                for sheet in boosters.get(pack["code"], {}).get("sheets", {}).values():
+                    finish = "foil" if sheet["foil"] else "nonfoil"
+                    found += [(uuid, finish) for uuid in sheet["cards"]]
+        extras = {(scryfall[u], finish) for u, finish in found if u in scryfall}
+        for deck in contents.get("deck", ()):
+            out.setdefault((deck["set"].lower(), deck["name"]), set()).update(extras)
+    return out
+
+
 def _insert_precons(
     db: sqlite3.Connection,
     set_decks: Path,
     uuid_to_scryfall: dict[str, str],
     printing_ref: dict[str, int],
     digital: set[int],
+    extras: dict[tuple[str, str], set[tuple[str, str]]],
 ) -> dict[str, int]:
     csv.field_size_limit(1 << 24)  # board columns hold long JSON lists
-    precons = cards_total = skipped = 0
+    precons = cards_total = skipped = extras_total = 0
     with gzip.open(set_decks, "rt", encoding="utf-8", newline="") as f:
         for deck in csv.DictReader(f):
             # Faces of one card can map to the same printing: keep the larger count.
@@ -388,12 +428,25 @@ def _insert_precons(
                     int(all(pid in digital for pid, _, _ in cards)),
                 ),
             )
+            if deck["type"] == SECRET_LAIR:
+                own = len(cards)
+                for sid, finish in extras.get(
+                    (deck["setCode"].lower(), deck["name"]), ()
+                ):
+                    if sid in printing_ref:
+                        cards[printing_ref[sid], "side", finish] = 1
+                extras_total += len(cards) - own
             db.executemany(
                 "INSERT INTO precon_card VALUES (?,?,?,?,?)",
                 ((precons, pid, b, n, fin) for (pid, b, fin), n in cards.items()),
             )
             cards_total += len(cards)
-    return {"precon": precons, "precon_card": cards_total, "precon_skipped": skipped}
+    return {
+        "precon": precons,
+        "precon_card": cards_total,
+        "precon_skipped": skipped,
+        "secret_lair_extra": extras_total,
+    }
 
 
 def build_catalog(
@@ -405,10 +458,12 @@ def build_catalog(
     meta: dict[str, str],
     set_decks: Path | None = None,
     uuid_to_scryfall: dict[str, str] | None = None,
+    secret_lair: Iterable[Path] = (),
 ) -> dict[str, int]:
     """Write a fresh catalog database to out; returns row counts.
 
-    Precons need MTGJSON's setDecks.csv.gz plus its uuid -> Scryfall ID map.
+    Precons need MTGJSON's setDecks.csv.gz plus its uuid -> Scryfall ID map, and
+    its files of the Secret Lair sets for the extra cards of those drops.
     """
     out.unlink(missing_ok=True)
     db = sqlite3.connect(out)
@@ -556,7 +611,12 @@ def build_catalog(
 
         stats.update(
             _insert_precons(
-                db, set_decks, uuid_to_scryfall or {}, printing_ref, digital
+                db,
+                set_decks,
+                uuid_to_scryfall or {},
+                printing_ref,
+                digital,
+                {k: v for f in secret_lair for k, v in secret_lair_extras(f).items()},
             )
             if set_decks is not None
             else {}
